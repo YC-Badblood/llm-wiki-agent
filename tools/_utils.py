@@ -52,12 +52,22 @@ def call_llm(
 ) -> str:
     """Call an LLM via litellm.
 
+    In Agent mode (SKIP_LLM=1), raises RuntimeError instead of calling API.
+    The Agent should handle these operations directly.
+
     Args:
         prompt: The user prompt.
         model_env: Environment variable name for model selection.
         default_model: Fallback model if env var is unset.
         max_tokens: Maximum response tokens.  0 or None to omit the limit.
     """
+    if os.getenv("SKIP_LLM") == "1":
+        raise RuntimeError(
+            "LLM call skipped (SKIP_LLM=1). "
+            "In Agent mode, the Agent handles knowledge extraction directly. "
+            "Use --agent-mode flag with ingest.py for Agent-friendly operation."
+        )
+
     try:
         from litellm import completion
     except ImportError:

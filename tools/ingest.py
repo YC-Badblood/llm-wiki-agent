@@ -9,6 +9,7 @@ Usage:
     python tools/ingest.py slides.pptx notes.docx       # batch, mixed formats
     python tools/ingest.py raw/mixed/ --no-convert      # skip auto-conversion
     python tools/ingest.py --validate-only              # run validation only
+    python tools/ingest.py --agent-mode <path>          # Agent mode: file I/O only, skip LLM
 
 Supported formats (auto-converted via markitdown):
     .pdf .docx .pptx .xlsx .html .htm .txt .csv .json .xml
@@ -96,6 +97,49 @@ def update_index(new_entry: str, section: str = "Sources"):
     else:
         content += f"\n{section_header}\n{new_entry}\n"
     write_file(INDEX_FILE, content)
+
+
+def _update_overview_sources(slug: str, title: str):
+    """Add a source to overview.md's sources frontmatter list (agent-mode helper)."""
+    content = read_file(OVERVIEW_FILE)
+    if not content or "No sources ingested" in content:
+        new_content = f"""---
+title: "Overview"
+type: synthesis
+tags: []
+sources: ["{slug}"]
+last_updated: {date.today().isoformat()}
+---
+
+# Overview
+
+*This page is maintained by the LLM. It is updated on every ingest to reflect the current synthesis across all sources.*
+
+No synthesis written yet — run Agent to generate overview content.
+"""
+        write_file(OVERVIEW_FILE, new_content)
+        return
+
+    import re as _re
+    sources_match = _re.search(r'^sources:\s*\[(.*?)\]', content, _re.MULTILINE)
+    if sources_match:
+        existing = sources_match.group(1).strip()
+        if existing:
+            if slug not in existing:
+                new_sources = existing + f', "{slug}"'
+            else:
+                new_sources = existing
+        else:
+            new_sources = f'"{slug}"'
+        content = _re.sub(r'^sources:\s*\[.*?\]', f"sources: [{new_sources}]", content, count=1, flags=_re.MULTILINE)
+    else:
+        content = content.replace("sources: []", f'sources: ["{slug}"]')
+
+    date_match = _re.search(r'^last_updated:\s*(.+)', content, _re.MULTILINE)
+    if date_match:
+        content = _re.sub(r'^last_updated:\s*.+', f"last_updated: {date.today().isoformat()}", content, count=1, flags=_re.MULTILINE)
+
+    write_file(OVERVIEW_FILE, content)
 
 
 def validate_ingest(changed_pages: list[str] | None = None) -> dict:
@@ -200,6 +244,23 @@ def ingest(source_path: str, auto_convert: bool = True):
     today = date.today().isoformat()
 
     print(f"\nIngesting: {source.name}  (hash: {source_hash})")
+
+    # --- Agent Mode: produce minimal output, let Agent handle extraction ---
+    if agent_mode:
+        slug = source.stem
+        # Write raw markdown as source page (Agent will refine it)
+        write_file(WIKI_DIR / "sources" / f"{slug}.md", source_content)
+        # Update index with minimal entry
+        title = re.sub(r'[^\w\u4e00-\u9fff-]', ' ', source.stem).strip()
+        index_entry = f"- [{title}](sources/{slug}.md) — (raw ingested, needs Agent review)"
+        update_index(index_entry, section="Sources")
+        # Update overview: add source to sources list in frontmatter
+        _update_overview_sources(slug, title)
+        # Append log
+        append_log(f"## [{today}] ingest | {title}\n\nRaw ingest in Agent mode. Content length: {len(source_content)} chars.")
+        print(f"  ✅ Agent mode: wrote wiki/sources/{slug}.md")
+        print(f"     Run 'health' to validate, then refine pages manually.")
+        return
 
     wiki_context = build_wiki_context()
     schema = read_file(SCHEMA_FILE)
@@ -349,12 +410,14 @@ if __name__ == "__main__":
 
     # Parse flags
     no_convert = "--no-convert" in sys.argv
+    agent_mode = "--agent-mode" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
 
     if not args:
         print("Usage: python tools/ingest.py <path-to-source> [path2 ...] [dir1 ...]")
         print("       python tools/ingest.py --validate-only")
         print("       python tools/ingest.py --no-convert  # skip auto-conversion of non-.md files")
+        print("       python tools/ingest.py --agent-mode <path>  # Agent mode: file I/O only, skip LLM")
         print(f"\nSupported formats: {', '.join(sorted(ALL_SUPPORTED_EXTENSIONS))}")
         sys.exit(1)
 

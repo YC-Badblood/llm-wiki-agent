@@ -7,6 +7,7 @@ Lint the LLM Wiki for health issues.
 Usage:
     python tools/lint.py
     python tools/lint.py --save          # save lint report to wiki/lint-report.md
+    python tools/lint.py --agent-mode    # Agent mode: skip LLM semantic checks
 
 Checks:
   - Orphan pages (no inbound wikilinks from other pages)
@@ -21,6 +22,7 @@ import sys
 import json
 import argparse
 import statistics
+import os
 from pathlib import Path
 from collections import defaultdict
 from datetime import date
@@ -277,8 +279,16 @@ def run_lint():
         rel = p.relative_to(REPO_ROOT)
         pages_context += f"\n\n### {rel}\n{read_file(p)[:1500]}"  # truncate long pages
 
-    print("  running semantic lint via API...")
-    prompt = f"""You are linting an LLM Wiki. Review the pages below and identify:
+    if os.getenv("SKIP_LLM") == "1":
+        print("  [agent-mode] skipping semantic lint (use Agent for contradiction/gap analysis)")
+        semantic_report = (
+            "> [!note]\n"
+            "> Semantic checks (contradictions, stale content, data gaps) skipped in Agent mode. "
+            "The Agent can perform these checks directly.\n"
+        )
+    else:
+        print("  running semantic lint via API...")
+        prompt = f"""You are linting an LLM Wiki. Review the pages below and identify:
 1. Contradictions between pages (claims that conflict)
 2. Stale content (summaries that newer sources have superseded)
 3. Data gaps (important questions the wiki can't answer — suggest specific sources to find)
@@ -295,7 +305,7 @@ Return a markdown lint report with these sections:
 
 Be specific — name the exact pages and claims involved.
 """
-    semantic_report = call_llm(prompt, "LLM_MODEL", "claude-3-5-sonnet-latest", max_tokens=3000)
+        semantic_report = call_llm(prompt, "LLM_MODEL", "claude-3-5-sonnet-latest", max_tokens=3000)
 
     # Compose full report
     report_lines = [
@@ -406,7 +416,12 @@ Be specific — name the exact pages and claims involved.
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Lint the LLM Wiki")
     parser.add_argument("--save", action="store_true", help="Save lint report to wiki/lint-report.md")
+    parser.add_argument("--agent-mode", action="store_true", help="Agent mode: skip LLM semantic checks (contradictions, gaps)")
     args = parser.parse_args()
+
+    # In agent mode, skip LLM-based semantic checks
+    if args.agent_mode:
+        os.environ["SKIP_LLM"] = "1"
 
     report = run_lint()
 

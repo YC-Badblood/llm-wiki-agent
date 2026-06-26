@@ -1,0 +1,6 @@
+raw/*
+wiki/*
+.vscode/*
+tools/__pycache__/*
+graph/graph.html
+graph/graph.json
